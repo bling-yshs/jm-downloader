@@ -1,0 +1,9 @@
+Dockerfile
+__pycache__/
+__pychache__/
+.idea/
+.venv/
+.vscode/
+result/
+jm-downloader_0.0.1.tar
+.dockerignore
