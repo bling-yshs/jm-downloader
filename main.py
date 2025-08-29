@@ -1,15 +1,17 @@
 import logging
 import os
+import subprocess
 from pathlib import Path
 from typing import Optional
 
 import jmcomic
 import yaml
-from fastapi import FastAPI
-from fastapi.staticfiles import StaticFiles
+from litestar import Litestar, post
+from litestar.static_files import StaticFilesConfig
 from pydantic import BaseModel
 
-app = FastAPI(title="JM Downloader API")
+from schemas import R
+from exception_handlers import global_exception_handler
 
 
 class DownloadRequest(BaseModel):
@@ -134,39 +136,55 @@ def create_option_with_password(photo_id: str):
     return jmcomic.create_option_by_str(text)
 
 
-# 静态文件挂载：对外暴露 PDF 目录，供外部直接下载
+# 获取PDF目录用于静态文件配置
 _pdf_dir, _ = read_pdf_config_from_option()
-try:
-    _resolved_pdf_dir = _pdf_dir.resolve()
-    _resolved_pdf_dir.mkdir(parents=True, exist_ok=True)
-    app.mount("/api/files", StaticFiles(directory=str(_resolved_pdf_dir), html=False), name="api-files")
-except Exception:
-    # 若挂载失败，不影响接口调用；但外部无法直接下载文件
-    pass
+_resolved_pdf_dir = _pdf_dir.resolve()
+_resolved_pdf_dir.mkdir(parents=True, exist_ok=True)
 
 
-@app.post("/api/hi")
-def trigger_download(request: DownloadRequest):
-    raw_id = request.id.strip()
+@post("/api/hi")
+def trigger_download(data: DownloadRequest) -> R:
+    raw_id = data.id.strip()
     numeric_id = raw_id[1:] if raw_id.lower().startswith('p') else raw_id
     # 如果目标PDF已存在，直接返回
-    try:
-        existing_pdf = build_pdf_absolute_path(numeric_id)
-        if existing_pdf.is_file():
-            return {"success": True, "data": existing_pdf.name, "msg": ""}
-    except Exception:
-        pass
-    try:
-        option = create_option_with_password(numeric_id)
-        jmcomic.download_photo(numeric_id, option)
-    except Exception as exc:
-        logging.exception("Download failed for %s", request.id)
-        return {"success": False, "data": None, "msg": str(exc)}
-    # 下载后再次确认PDF存在
-    try:
-        pdf_abs_path = build_pdf_absolute_path(numeric_id)
-        if pdf_abs_path.is_file():
-            return {"success": True, "data": pdf_abs_path.name, "msg": ""}
-        return {"success": False, "data": None, "msg": f"pdf not found: {pdf_abs_path.as_posix()}"}
-    except Exception as exc:
-        return {"success": False, "data": None, "msg": str(exc)}
+    existing_pdf = build_pdf_absolute_path(numeric_id)
+    if existing_pdf.is_file():
+        return R.success({"filename": existing_pdf.name})
+
+    option = create_option_with_password(numeric_id)
+    jmcomic.download_photo(numeric_id, option)
+
+    # 下载后确认PDF存在
+    pdf_abs_path = build_pdf_absolute_path(numeric_id)
+    if pdf_abs_path.is_file():
+        # 使用GhostScript压缩PDF
+        try:
+            subprocess.run([
+                "gs",
+                "-sDEVICE=pdfwrite",
+                "-dPDFSETTINGS=/screen",
+                "-dNOPAUSE",
+                "-dBATCH",
+                "-dSAFER",
+                "-o",
+                str(pdf_abs_path),
+                str(pdf_abs_path)
+            ], check=True, capture_output=True)
+        except subprocess.CalledProcessError as e:
+            logging.error(f"GhostScript compression failed: {e}")
+        except FileNotFoundError:
+            logging.error("GhostScript not found, skipping compression")
+        return R.success({"filename": pdf_abs_path.name})
+    return R.failure("404", f"pdf not found: {pdf_abs_path.as_posix()}")
+
+
+# 创建Litestar应用
+app = Litestar(
+    route_handlers=[trigger_download],
+    static_files_config=[
+        StaticFilesConfig(directories=[_resolved_pdf_dir], path="/api/files", html_mode=False)
+    ],
+    exception_handlers={
+        Exception: global_exception_handler
+    }
+)

@@ -5,13 +5,13 @@ WORKDIR /app
 # Copy project files
 COPY pyproject.toml ./
 # Resolve and install dependencies into a local .venv using Python 3.13
-RUN uv sync --python 3.13
+RUN uv sync
 
 COPY . .
 
 EXPOSE 8000
 
 # Run FastAPI app
-CMD ["uv", "run", "--python", "3.13", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uv", "run", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
 
 
