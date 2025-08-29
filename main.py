@@ -18,28 +18,41 @@ class DownloadRequest(BaseModel):
     id: str
 
 
-OPTION_FILE = Path("option.yml")
+# OPTION_FILE = Path("option.yml")
+
+
+# 统一的配置字典
+CONFIG_DICT = {
+    "plugins": {
+        "after_init": [
+            {"plugin": "find_update"}
+        ],
+        "after_photo": [
+            {
+                "plugin": "img2pdf",
+                "kwargs": {
+                    "pdf_dir": "./result/pdf/",
+                    "filename_rule": "Pid"
+                }
+            }
+        ]
+    },
+    "dir_rule": {
+        "base_dir": "./result/down/",
+        "rule": "Bd_Pid"
+    }
+}
 
 
 def load_option():
-    if not OPTION_FILE.is_file():
-        raise FileNotFoundError(f"option file not found: {OPTION_FILE.resolve()}")
-    return jmcomic.create_option_by_file(str(OPTION_FILE))
+    # 直接在代码中构建配置，不再从文件读取
+    config_text = yaml.safe_dump(CONFIG_DICT, allow_unicode=True, sort_keys=False)
+    return jmcomic.create_option_by_str(config_text)
 
 
 def read_base_dir_from_option() -> Path:
-    try:
-        with OPTION_FILE.open("r", encoding="utf-8") as f:
-            data = yaml.safe_load(f) or {}
-        base_dir = (
-                data.get("dir_rule", {}).get("base_dir")
-                or data.get("download", {}).get("dir_rule", {}).get("base_dir")
-        )
-        if not base_dir:
-            return Path.cwd()
-        return Path(base_dir).resolve()
-    except Exception:
-        return Path.cwd()
+    # 直接返回硬编码的base_dir路径
+    return Path("./result/down/").resolve()
 
 
 def find_download_dir(base_dir: Path, search_id: str) -> Optional[Path]:
@@ -63,20 +76,8 @@ def find_download_dir(base_dir: Path, search_id: str) -> Optional[Path]:
 
 
 def read_pdf_config_from_option() -> tuple[Path, str]:
-    try:
-        with OPTION_FILE.open("r", encoding="utf-8") as f:
-            data = yaml.safe_load(f) or {}
-        plugins = (data.get("plugins") or {})
-        after_photo = plugins.get("after_photo") or []
-        for item in after_photo:
-            if isinstance(item, dict) and item.get("plugin") == "img2pdf":
-                kwargs = item.get("kwargs") or {}
-                pdf_dir = kwargs.get("pdf_dir") or "result/pdf/"
-                filename_rule = kwargs.get("filename_rule") or "Pid"
-                return Path(pdf_dir), filename_rule
-    except Exception:
-        pass
-    return Path("result/pdf/"), "Pid"
+    # 直接返回硬编码的pdf配置
+    return Path("./result/pdf/"), "Pid"
 
 
 def build_pdf_relative_path(photo_id: str) -> str:
@@ -103,36 +104,14 @@ def build_pdf_absolute_path(photo_id: str) -> Path:
 
 
 def _load_base_option_dict() -> dict:
-    data: dict = {}
-    try:
-        with OPTION_FILE.open("r", encoding="utf-8") as f:
-            data = yaml.safe_load(f) or {}
-    except Exception:
-        data = {}
-    return data
+    # 返回统一的配置字典
+    return CONFIG_DICT
 
 
 def create_option_with_password(photo_id: str):
-    base = _load_base_option_dict()
-    plugins = base.setdefault("plugins", {})
-    after_photo = plugins.setdefault("after_photo", [])
-
-    # 找到/创建 img2pdf 插件项
-    img2pdf_item = None
-    for item in after_photo:
-        if isinstance(item, dict) and item.get("plugin") == "img2pdf":
-            img2pdf_item = item
-            break
-    if img2pdf_item is None:
-        img2pdf_item = {"plugin": "img2pdf", "kwargs": {}}
-        after_photo.append(img2pdf_item)
-
-    kwargs = img2pdf_item.setdefault("kwargs", {})
-    enc = kwargs.setdefault("encrypt", {})
-    enc["password"] = str(photo_id)
-
+    # 使用统一的配置字典，不包含加密部分
     # 生成 YAML 文本并构造 option
-    text = yaml.safe_dump(base, allow_unicode=True, sort_keys=False)
+    text = yaml.safe_dump(CONFIG_DICT, allow_unicode=True, sort_keys=False)
     return jmcomic.create_option_by_str(text)
 
 
@@ -157,19 +136,27 @@ def trigger_download(data: DownloadRequest) -> R:
     # 下载后确认PDF存在
     pdf_abs_path = build_pdf_absolute_path(numeric_id)
     if pdf_abs_path.is_file():
-        # 使用GhostScript压缩PDF
+        # 使用GhostScript压缩PDF并加密
         try:
+            # 创建临时文件路径
+            tmp_path = pdf_abs_path.with_suffix('.tmp')
             subprocess.run([
                 "gs",
-                "-sDEVICE=pdfwrite",
-                "-dPDFSETTINGS=/screen",
+                "-q",
                 "-dNOPAUSE",
                 "-dBATCH",
+                "-sDEVICE=pdfwrite",
+                f"-sUserPassword={numeric_id}",
+                f"-sOwnerPassword={numeric_id}",
+                "-dPDFSETTINGS=/screen",
                 "-dSAFER",
                 "-o",
-                str(pdf_abs_path),
+                str(tmp_path),
                 str(pdf_abs_path)
             ], check=True, capture_output=True)
+            logging.info("com ok")
+            # 用加密后的文件替换原文件
+            tmp_path.replace(pdf_abs_path)
         except subprocess.CalledProcessError as e:
             logging.error(f"GhostScript compression failed: {e}")
         except FileNotFoundError:
