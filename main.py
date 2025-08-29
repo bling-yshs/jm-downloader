@@ -14,11 +14,8 @@ from schemas import R
 from exception_handlers import global_exception_handler
 
 
-class DownloadRequest(BaseModel):
+class DownloadReq(BaseModel):
     id: str
-
-
-# OPTION_FILE = Path("option.yml")
 
 
 # 统一的配置字典
@@ -44,56 +41,9 @@ CONFIG_DICT = {
 }
 
 
-def load_option():
-    # 直接在代码中构建配置，不再从文件读取
-    config_text = yaml.safe_dump(CONFIG_DICT, allow_unicode=True, sort_keys=False)
-    return jmcomic.create_option_by_str(config_text)
-
-
-def read_base_dir_from_option() -> Path:
-    # 直接返回硬编码的base_dir路径
-    return Path("./result/down/").resolve()
-
-
-def find_download_dir(base_dir: Path, search_id: str) -> Optional[Path]:
-    try:
-        candidates = []
-        for root, dirs, _files in os.walk(base_dir):
-            for d in dirs:
-                if search_id in d:
-                    p = Path(root) / d
-                    try:
-                        mtime = p.stat().st_mtime
-                    except OSError:
-                        mtime = 0
-                    candidates.append((mtime, p))
-        if candidates:
-            candidates.sort(reverse=True)
-            return candidates[0][1]
-    except Exception:
-        pass
-    return None
-
-
 def read_pdf_config_from_option() -> tuple[Path, str]:
     # 直接返回硬编码的pdf配置
     return Path("./result/pdf/"), "Pid"
-
-
-def build_pdf_relative_path(photo_id: str) -> str:
-    pdf_dir, filename_rule = read_pdf_config_from_option()
-    base_name = photo_id
-    # 简单支持常见规则：Pid（章节ID）
-    if filename_rule and filename_rule.lower() not in ("pid",):
-        base_name = photo_id
-    pdf_path = (pdf_dir / f"{base_name}.pdf")
-    # 以项目根为相对路径输出
-    try:
-        rel = pdf_path.resolve().relative_to(Path.cwd())
-        return rel.as_posix()
-    except Exception:
-        return pdf_path.as_posix().lstrip("./")
-
 
 def build_pdf_absolute_path(photo_id: str) -> Path:
     pdf_dir, filename_rule = read_pdf_config_from_option()
@@ -103,12 +53,7 @@ def build_pdf_absolute_path(photo_id: str) -> Path:
     return (pdf_dir / f"{base_name}.pdf").resolve()
 
 
-def _load_base_option_dict() -> dict:
-    # 返回统一的配置字典
-    return CONFIG_DICT
-
-
-def create_option_with_password(photo_id: str):
+def create_option(photo_id: str):
     # 使用统一的配置字典，不包含加密部分
     # 生成 YAML 文本并构造 option
     text = yaml.safe_dump(CONFIG_DICT, allow_unicode=True, sort_keys=False)
@@ -122,7 +67,7 @@ _resolved_pdf_dir.mkdir(parents=True, exist_ok=True)
 
 
 @post("/api/hi")
-def trigger_download(data: DownloadRequest) -> R:
+def trigger_download(data: DownloadReq) -> R:
     raw_id = data.id.strip()
     numeric_id = raw_id[1:] if raw_id.lower().startswith('p') else raw_id
     # 如果目标PDF已存在，直接返回
@@ -130,7 +75,7 @@ def trigger_download(data: DownloadRequest) -> R:
     if existing_pdf.is_file():
         return R.success({"filename": existing_pdf.name})
 
-    option = create_option_with_password(numeric_id)
+    option = create_option(numeric_id)
     jmcomic.download_photo(numeric_id, option)
 
     # 下载后确认PDF存在
