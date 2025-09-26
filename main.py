@@ -119,19 +119,35 @@ def clear_directory(dir_path: Path):
             item.unlink()
 
 
-@post("/api/deleteAll")
-def delete_all() -> R:
-    cleared_dirs = []
-    for dir_path_str in ["./result/down", "./result/pdf"]:
-        dir_path = Path(dir_path_str)
-        clear_directory(dir_path)
-        cleared_dirs.append(dir_path_str)
-    return R.success({"cleared": cleared_dirs})
+@post("/api/deleteById")
+def delete_by_id(data: DownloadReq) -> R:
+    raw_id = data.id.strip()
+    numeric_id = raw_id[1:] if raw_id.lower().startswith('p') else raw_id
+
+    # 删除PDF文件
+    pdf_path = build_pdf_absolute_path(numeric_id)
+    pdf_deleted = False
+    if pdf_path.is_file():
+        pdf_path.unlink()
+        pdf_deleted = True
+
+    # 删除下载目录
+    down_dir = Path(f"./result/down/{numeric_id}")
+    dir_deleted = False
+    if down_dir.is_dir():
+        shutil.rmtree(down_dir)
+        dir_deleted = True
+
+    return R.success({
+        "id": numeric_id,
+        "pdf_deleted": pdf_deleted,
+        "dir_deleted": dir_deleted
+    })
 
 
 # 创建Litestar应用
 app = Litestar(
-    route_handlers=[trigger_download, delete_all],
+    route_handlers=[trigger_download, delete_by_id],
     static_files_config=[
         StaticFilesConfig(directories=[_resolved_pdf_dir], path="/api/files", html_mode=False)
     ],
