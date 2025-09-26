@@ -1,8 +1,7 @@
 import logging
-import os
+import shutil
 import subprocess
 from pathlib import Path
-from typing import Optional
 
 import jmcomic
 import yaml
@@ -10,8 +9,8 @@ from litestar import Litestar, post
 from litestar.static_files import StaticFilesConfig
 from pydantic import BaseModel
 
-from schemas import R
 from exception_handlers import global_exception_handler
+from schemas import R
 
 
 class DownloadReq(BaseModel):
@@ -110,9 +109,29 @@ def trigger_download(data: DownloadReq) -> R:
     return R.failure("404", f"pdf not found: {pdf_abs_path.as_posix()}")
 
 
+def clear_directory(dir_path: Path):
+    if not dir_path.is_dir():
+        return
+    for item in dir_path.iterdir():
+        if item.is_dir():
+            shutil.rmtree(item)
+        else:
+            item.unlink()
+
+
+@post("/api/deleteAll")
+def delete_all() -> R:
+    cleared_dirs = []
+    for dir_path_str in ["./result/down", "./result/pdf"]:
+        dir_path = Path(dir_path_str)
+        clear_directory(dir_path)
+        cleared_dirs.append(dir_path_str)
+    return R.success({"cleared": cleared_dirs})
+
+
 # 创建Litestar应用
 app = Litestar(
-    route_handlers=[trigger_download],
+    route_handlers=[trigger_download, delete_all],
     static_files_config=[
         StaticFilesConfig(directories=[_resolved_pdf_dir], path="/api/files", html_mode=False)
     ],
